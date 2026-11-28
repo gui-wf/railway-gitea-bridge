@@ -1,0 +1,40 @@
+name: Refresh AAGUID names
+
+# Pulls the latest passkey AAGUID -> name mappings from
+# passkeydeveloper/passkey-authenticator-aaguids and commits the
+# regenerated src/aaguid_names.rs if anything changed.
+
+on:
+  schedule:
+    # Mondays at 04:17 UTC. Upstream updates monthly from FIDO MDS,
+    # weekly is plenty to pick up community PRs quickly.
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+jobs:
+  refresh:
+    runs-on: docker
+    container:
+      image: alpine:latest
+    steps:
+      - name: Install deps
+        run: apk add --no-cache bash curl jq git
+
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.REFRESH_TOKEN }}
+
+      - name: Regenerate aaguid_names.rs
+        run: bash scripts/refresh-aaguid-names.sh
+
+      - name: Commit if changed
+        run: |
+          if git diff --quiet src/aaguid_names.rs; then
+            echo "No changes - upstream AAGUID list is up to date."
+            exit 0
+          fi
+          git config user.name "aaguid-refresh-bot"
+          git config user.email "aaguid-refresh-bot@users.noreply.example.com"
+          git add src/aaguid_names.rs
+          git commit -m "Refresh AAGUID names from upstream"
+          git push

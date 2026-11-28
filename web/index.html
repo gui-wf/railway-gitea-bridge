@@ -1,0 +1,1556 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Railway Gitea Bridge</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.ico">
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+        :root {
+            --bg: #0f1117;
+            --surface: #1a1d27;
+            --border: #2a2d3a;
+            --text: #e4e4e7;
+            --text-dim: #71717a;
+            --accent: #7c3aed;
+            --accent-hover: #6d28d9;
+            --success: #22c55e;
+            --error: #ef4444;
+            --warning: #f59e0b;
+            --radius: 8px;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            line-height: 1.5;
+            min-height: 100vh;
+        }
+
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 2rem 1.5rem;
+        }
+
+        h1 {
+            font-size: 1.5rem;
+            font-weight: 600;
+            margin-bottom: 0.5rem;
+        }
+
+        .subtitle {
+            color: var(--text-dim);
+            margin-bottom: 2rem;
+        }
+
+        /* Login */
+        #login-view {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 60vh;
+            gap: 1.5rem;
+        }
+
+        #login-view h1 { font-size: 1.75rem; }
+
+        .login-form {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 0.75rem;
+            width: 100%;
+            max-width: 400px;
+        }
+
+        input[type="password"], input[type="text"] {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 0.625rem 0.875rem;
+            color: var(--text);
+            font-size: 0.875rem;
+            width: 100%;
+            outline: none;
+            transition: border-color 0.15s;
+        }
+
+        input:focus {
+            border-color: var(--accent);
+        }
+
+        button {
+            background: var(--accent);
+            color: white;
+            border: none;
+            border-radius: var(--radius);
+            padding: 0.625rem 1.25rem;
+            font-size: 0.875rem;
+            font-weight: 500;
+            cursor: pointer;
+            transition: background 0.15s;
+        }
+
+        button:hover { background: var(--accent-hover); }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        button.secondary {
+            background: var(--surface);
+            border: 1px solid var(--border);
+        }
+
+        button.secondary:hover { background: var(--border); }
+
+        button.danger {
+            background: transparent;
+            color: var(--error);
+            border: 1px solid var(--error);
+        }
+
+        button.danger:hover { background: var(--error); color: white; }
+
+        /* Dashboard */
+        .status-bar {
+            display: flex;
+            gap: 1.5rem;
+            padding: 1rem 1.25rem;
+            background: var(--surface);
+            border-radius: var(--radius);
+            margin-bottom: 2rem;
+            flex-wrap: wrap;
+        }
+
+        .status-item {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 0.8125rem;
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+        }
+
+        .status-dot.ok { background: var(--success); }
+        .status-dot.warn { background: var(--warning); }
+        .status-dot.err { background: var(--error); }
+
+        /* Repo list */
+        .section-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+        }
+
+        .section-header h2 {
+            font-size: 1.125rem;
+            font-weight: 600;
+        }
+
+        .repo-list {
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+        }
+
+        .repo-card {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 0.875rem 1.25rem;
+            background: var(--surface);
+            border-radius: var(--radius);
+            border: 1px solid var(--border);
+        }
+
+        .repo-name {
+            font-weight: 500;
+            font-size: 0.9375rem;
+        }
+
+        /* Editable credential label (click-to-edit) */
+        .credential-name {
+            cursor: text;
+            border-radius: 4px;
+            padding: 0.125rem 0.25rem;
+            margin: -0.125rem -0.25rem;
+            display: inline-block;
+            min-width: 4ch;
+        }
+        .credential-name:hover {
+            background: rgba(124, 58, 237, 0.08);
+            outline: 1px dashed rgba(124, 58, 237, 0.4);
+        }
+        .credential-name-input {
+            font: inherit;
+            color: inherit;
+            background: var(--bg, #0f0f1a);
+            border: 1px solid #7c3aed;
+            border-radius: 4px;
+            padding: 0.125rem 0.25rem;
+            outline: none;
+            min-width: 12ch;
+        }
+
+        /* Credential added in the current page session - subtle accent */
+        .repo-card.is-new {
+            border-color: rgba(124, 58, 237, 0.55);
+            box-shadow: 0 0 0 1px rgba(124, 58, 237, 0.25);
+        }
+        .new-pill {
+            font-size: 0.6875rem;
+            font-weight: 600;
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
+            color: #c4b5fd;
+            background: rgba(124, 58, 237, 0.15);
+            padding: 0.125rem 0.5rem;
+            border-radius: 999px;
+        }
+
+        .repo-branch {
+            color: var(--text-dim);
+            font-size: 0.8125rem;
+        }
+
+        .repo-actions {
+            display: flex;
+            gap: 0.5rem;
+            align-items: center;
+            flex-shrink: 0;
+        }
+
+        .repo-topics {
+            display: flex;
+            gap: 0.375rem;
+            flex-wrap: wrap;
+            margin-top: 0.25rem;
+        }
+
+        .topic-pill {
+            font-size: 0.6875rem;
+            padding: 0.0625rem 0.5rem;
+            border-radius: 9999px;
+            border: 1px solid var(--border);
+            color: var(--text-dim);
+        }
+
+        .topic-pill.railway {
+            background: rgba(245, 158, 11, 0.15);
+            border-color: rgba(245, 158, 11, 0.3);
+            color: #f59e0b;
+        }
+
+        .repos-section-header {
+            font-size: 0.6875rem;
+            color: var(--text-dim);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            padding: 0.5rem 0 0.25rem;
+        }
+
+        /* Getting started guide */
+        .getting-started {
+            background: var(--surface);
+            border: 1px solid rgba(124, 58, 237, 0.3);
+            border-radius: var(--radius);
+            padding: 1.25rem 1.5rem;
+            margin-bottom: 2rem;
+        }
+
+        .getting-started-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+        }
+
+        .getting-started-header h3 {
+            font-size: 0.9375rem;
+            font-weight: 600;
+        }
+
+        .getting-started-header a {
+            color: var(--text-dim);
+            font-size: 0.75rem;
+            text-decoration: none;
+        }
+
+        .getting-started-header a:hover { text-decoration: underline; }
+
+        .getting-started-step {
+            display: flex;
+            align-items: flex-start;
+            gap: 0.75rem;
+            padding: 0.625rem 0;
+        }
+
+        .getting-started-step + .getting-started-step {
+            border-top: 1px solid var(--border);
+        }
+
+        .getting-started-step.done { opacity: 0.5; }
+
+        .step-indicator {
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            flex-shrink: 0;
+            margin-top: 0.125rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.6875rem;
+        }
+
+        .step-indicator.done {
+            background: var(--success);
+            color: white;
+        }
+
+        .step-indicator.pending {
+            border: 2px solid var(--border);
+        }
+
+        .step-body {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .step-title {
+            font-size: 0.875rem;
+            font-weight: 500;
+        }
+
+        .step-detail {
+            font-size: 0.75rem;
+            color: var(--text-dim);
+            margin-top: 0.125rem;
+        }
+
+        .getting-started-step:not(.done) .step-title {
+            font-size: 1rem;
+            font-weight: 600;
+        }
+
+        .getting-started-step:not(.done) .step-detail {
+            font-size: 0.875rem;
+            color: var(--text);
+        }
+
+        .step-detail a {
+            color: var(--accent);
+            text-decoration: none;
+        }
+
+        .step-detail a:hover { text-decoration: underline; }
+
+        .step-detail code {
+            background: var(--bg);
+            padding: 0.0625rem 0.375rem;
+            border-radius: 4px;
+            font-size: 0.6875rem;
+        }
+
+        /* Modal */
+        .modal-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.6);
+            z-index: 100;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .modal-overlay.active { display: flex; }
+
+        .modal {
+            background: var(--surface);
+            border-radius: calc(var(--radius) * 1.5);
+            padding: 1.5rem;
+            width: 90%;
+            max-width: 500px;
+            border: 1px solid var(--border);
+        }
+
+        .modal h3 { margin-bottom: 1rem; }
+
+        .form-group {
+            margin-bottom: 1rem;
+        }
+
+        .form-group label {
+            display: block;
+            font-size: 0.8125rem;
+            color: var(--text-dim);
+            margin-bottom: 0.25rem;
+        }
+
+        .modal-actions {
+            display: flex;
+            gap: 0.5rem;
+            justify-content: flex-end;
+            margin-top: 1.5rem;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 3rem;
+            color: var(--text-dim);
+        }
+
+        .error-msg {
+            color: var(--error);
+            font-size: 0.8125rem;
+            margin-top: 0.5rem;
+        }
+
+        .toast {
+            position: fixed;
+            bottom: 1.5rem;
+            right: 1.5rem;
+            padding: 0.75rem 1.25rem;
+            border-radius: var(--radius);
+            font-size: 0.875rem;
+            z-index: 200;
+            opacity: 0;
+            transition: opacity 0.2s;
+        }
+
+        .toast.visible { opacity: 1; }
+        .toast.success { background: var(--success); color: white; }
+        .toast.error { background: var(--error); color: white; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- Login view -->
+        <div id="login-view">
+            <h1>Railway Gitea Bridge</h1>
+            <p class="subtitle">Auto-deploy from Gitea/Forgejo to Railway</p>
+            <div class="login-form">
+                <!-- Setup mode: first-time passkey registration -->
+                <div id="setup-view" style="display:none; text-align:center">
+                    <p style="color:var(--text-dim); font-size:0.875rem; margin-bottom:1rem; text-align:center">
+                        First time? Register a passkey to secure your bridge.
+                    </p>
+                    <button onclick="registerPasskeySetup()">Set up Passkey</button>
+                </div>
+                <!-- Normal mode: sign in with existing passkey -->
+                <button id="passkey-login-btn" style="display:none" onclick="passkeyLogin()">Sign in with Passkey</button>
+                <div id="login-error" class="error-msg" style="display:none"></div>
+                <p id="lockout-hint" style="display:none; color:var(--text-dim); font-size:0.75rem; margin-top:1rem; text-align:center">
+                    Locked out? Run <code style="background:var(--surface);padding:0.125rem 0.375rem;border-radius:4px;font-size:0.75rem">railway ssh</code> to access the bridge from inside the container and register a new passkey.
+                </p>
+            </div>
+        </div>
+
+        <!-- Dashboard view -->
+        <div id="dashboard-view" style="display:none">
+            <h1>Railway Gitea Bridge</h1>
+            <p class="subtitle">Manage auto-deploy mappings</p>
+
+            <div class="status-bar" id="status-bar">
+                <div class="status-item">
+                    <span class="status-dot" id="forge-status"></span>
+                    <span>Forge: <span id="forge-url"></span></span>
+                </div>
+                <div class="status-item">
+                    <span class="status-dot" id="railway-status"></span>
+                    <span>Railway</span>
+                </div>
+                <div class="status-item">
+                    <span id="mappings-count"></span> repos configured
+                </div>
+            </div>
+
+            <div id="getting-started" class="getting-started" style="display:none">
+                <div class="getting-started-header">
+                    <h3>Getting started</h3>
+                    <a href="#" id="dismiss-guide">dismiss</a>
+                </div>
+                <div id="setup-steps"></div>
+            </div>
+
+            <div class="section-header">
+                <h2>Enabled repos</h2>
+                <button onclick="showAddModal()">Add repo</button>
+            </div>
+
+            <div class="repo-list" id="mapping-list">
+                <div class="empty-state">No repos configured yet</div>
+            </div>
+
+            <div class="section-header" style="margin-top:2rem">
+                <h2>Available repos</h2>
+                <button class="secondary" onclick="refreshRepos()">Refresh</button>
+            </div>
+
+            <div class="repo-list" id="available-repos">
+                <div class="empty-state">Loading...</div>
+            </div>
+
+            <div class="section-header" style="margin-top:2rem">
+                <h2>Security</h2>
+            </div>
+
+            <div style="display:flex; gap:0.5rem; margin-bottom:1rem; flex-wrap:wrap">
+                <button class="secondary" onclick="registerPasskey()">Register Passkey</button>
+                <button class="secondary" onclick="showSshKeyModal()">Add SSH Key</button>
+            </div>
+
+            <div class="repo-list" id="credential-list">
+                <div class="empty-state">No credentials registered</div>
+            </div>
+
+            <div style="margin-top:2rem; text-align:right">
+                <button class="secondary" onclick="logout()" style="color:var(--text-dim)">Logout</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Add mapping modal -->
+    <div class="modal-overlay" id="add-modal">
+        <div class="modal">
+            <h3>Enable auto-deploy</h3>
+            <div class="form-group">
+                <label>Repository</label>
+                <input type="text" id="modal-repo" placeholder="owner/repo" readonly>
+            </div>
+            <div class="form-group">
+                <label>Railway Service</label>
+                <select id="modal-service-id" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:0.625rem 0.875rem;color:var(--text);font-size:0.875rem;width:100%;outline:none">
+                    <option value="">Select service...</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Railway Environment</label>
+                <select id="modal-env-id" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:0.625rem 0.875rem;color:var(--text);font-size:0.875rem;width:100%;outline:none">
+                    <option value="">Select environment...</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Root directory (for monorepo, leave empty for whole repo)</label>
+                <input type="text" id="modal-root-dir" placeholder="e.g. packages/api">
+            </div>
+            <div class="form-group">
+                <label>Deploy branch (leave empty for default)</label>
+                <input type="text" id="modal-branch" placeholder="Leave empty for default">
+            </div>
+            <div id="modal-error" class="error-msg" style="display:none"></div>
+            <div class="modal-actions">
+                <button class="secondary" onclick="closeModal()">Cancel</button>
+                <button onclick="enableRepo()">Enable</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- SSH key modal -->
+    <div class="modal-overlay" id="ssh-modal">
+        <div class="modal">
+            <h3>Add SSH Key</h3>
+            <div class="form-group">
+                <label>Public key (OpenSSH format)</label>
+                <textarea id="ssh-key-input" rows="4" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:0.625rem;color:var(--text);font-size:0.8125rem;font-family:monospace;width:100%;resize:vertical;outline:none" placeholder="ssh-ed25519 AAAA... user@host"></textarea>
+            </div>
+            <div class="form-group">
+                <label>Label (optional)</label>
+                <input type="text" id="ssh-key-label" placeholder="My laptop key">
+            </div>
+            <div id="ssh-modal-error" class="error-msg" style="display:none"></div>
+            <div class="modal-actions">
+                <button class="secondary" onclick="closeSshModal()">Cancel</button>
+                <button onclick="addSshKey()">Add Key</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <script>
+    let sessionToken = localStorage.getItem('rgb_session');
+
+    function api(method, path, body) {
+        const opts = {
+            method,
+            headers: { 'Content-Type': 'application/json' },
+        };
+        if (sessionToken) {
+            opts.headers['Authorization'] = `Bearer ${sessionToken}`;
+        }
+        if (body) opts.body = JSON.stringify(body);
+        return fetch(path, opts);
+    }
+
+    function logout() {
+        sessionToken = null;
+        localStorage.removeItem('rgb_session');
+        document.getElementById('login-view').style.display = '';
+        document.getElementById('dashboard-view').style.display = 'none';
+    }
+
+    async function showDashboard() {
+        document.getElementById('login-view').style.display = 'none';
+        document.getElementById('dashboard-view').style.display = '';
+        // Load Railway data (services/environments) before mappings so name lookups work
+        await Promise.all([loadStatus(), loadRepos(), loadCredentials()]);
+        await loadMappings();
+        renderAvailableRepos();
+    }
+
+    let knownDataVersion = null;
+
+    async function loadStatus() {
+        const resp = await api('GET', '/api/status');
+        if (resp.status === 401) { logout(); return; }
+        const data = await resp.json();
+
+        document.getElementById('forge-url').textContent = data.forge_url;
+        document.getElementById('forge-status').className =
+            `status-dot ${data.forge_token_configured ? 'ok' : 'warn'}`;
+        document.getElementById('railway-status').className =
+            `status-dot ${data.railway_token_configured ? 'ok' : 'err'}`;
+        document.getElementById('mappings-count').textContent = data.mappings_count;
+
+        knownDataVersion = data.data_version;
+
+        renderGettingStarted(data);
+    }
+
+    function renderGettingStarted(status) {
+        const el = document.getElementById('getting-started');
+        if (localStorage.getItem('rgb_dismiss_guide')) { el.style.display = 'none'; return; }
+
+        const railwayReady = status.railway_token_configured
+            && status.railway_token_type === 'account';
+        const allDone = railwayReady
+            && status.forge_token_configured
+            && status.mappings_count > 0;
+
+        if (allDone) { el.style.display = 'none'; return; }
+
+        const steps = document.getElementById('setup-steps');
+        steps.innerHTML = '';
+
+        // Step 1: Railway token (workspace or account)
+        if (railwayReady) {
+            steps.appendChild(makeStep(true, 'Railway API token', 'Connected (account-wide)'));
+        } else if (status.railway_token_configured && status.railway_token_type === 'project') {
+            const step = makeStep(false, 'Railway API token', '');
+            const detail = step.querySelector('.step-detail');
+
+            const msg = document.createElement('div');
+            msg.innerHTML = 'Project-scoped token detected - the bridge can only deploy to one project. '
+                + 'Create a <a href="https://railway.com/account/tokens" target="_blank" rel="noopener">workspace token</a> '
+                + 'to enable multi-project auto-deploy. '
+                + '<span style="opacity:0.7">(Account tokens also work but have a wider blast radius.)</span>';
+            detail.appendChild(msg);
+
+            if (status.railway_can_self_update) {
+                const form = document.createElement('div');
+                form.style.cssText = 'display:flex;gap:0.5rem;margin-top:0.5rem;align-items:center';
+                const input = document.createElement('input');
+                input.type = 'password';
+                input.placeholder = 'Paste workspace or account token';
+                input.style.cssText = 'flex:1;font-size:0.75rem;padding:0.4rem 0.625rem';
+                const btn = document.createElement('button');
+                btn.textContent = 'Upgrade';
+                btn.style.cssText = 'font-size:0.75rem;padding:0.4rem 0.75rem;white-space:nowrap';
+                btn.onclick = () => upgradeRailwayToken(input.value, btn);
+                form.append(input, btn);
+                detail.appendChild(form);
+
+                const result = document.createElement('div');
+                result.id = 'token-upgrade-result';
+                result.style.cssText = 'margin-top:0.375rem;font-size:0.75rem';
+                detail.appendChild(result);
+
+                const sealNote = document.createElement('div');
+                sealNote.style.cssText = 'margin-top:0.375rem;opacity:0.7';
+                sealNote.innerHTML = 'After upgrading, <a href="https://docs.railway.com/guides/variables#sealed-variables" target="_blank" rel="noopener">seal the token</a> in your Railway dashboard to hide it from project members.';
+                detail.appendChild(sealNote);
+            } else {
+                const manual = document.createElement('div');
+                manual.style.marginTop = '0.375rem';
+                manual.innerHTML = 'Set <code>RAILWAY_TOKEN</code> to a workspace token in your Railway service env vars, then redeploy. '
+                    + 'After setting it, <a href="https://docs.railway.com/guides/variables#sealed-variables" target="_blank" rel="noopener">seal the variable</a> to hide it from project members.';
+                detail.appendChild(manual);
+            }
+
+            steps.appendChild(step);
+        } else {
+            steps.appendChild(makeStep(
+                false,
+                'Railway API token',
+                `Set <code>RAILWAY_TOKEN</code> to a Railway workspace token. <a href="https://railway.com/account/tokens" target="_blank" rel="noopener">Create one on Railway</a>`
+            ));
+        }
+
+        // Step 2: Forge token
+        const forgeDone = status.forge_token_configured;
+        const forgeUrl = status.forge_url || 'https://codeberg.org';
+        steps.appendChild(makeStep(
+            forgeDone,
+            `Forge token (${forgeUrl})`,
+            forgeDone
+                ? 'Connected'
+                : `Set <code>GITEA_TOKEN</code> as an env var. Needs <code>read:repository</code> + <code>write:repository</code> scopes. <a href="${esc(forgeUrl)}/user/settings/applications" target="_blank" rel="noopener">Create token on ${esc(forgeUrl)}</a>`
+        ));
+
+        // Step 3: Enable a repo
+        const reposDone = status.mappings_count > 0;
+        steps.appendChild(makeStep(
+            reposDone,
+            'Enable a repo',
+            reposDone
+                ? `${status.mappings_count} repo${status.mappings_count === 1 ? '' : 's'} configured`
+                : 'Pick a repo from the "Available repos" list below and click Enable'
+        ));
+
+        document.getElementById('dismiss-guide').onclick = (e) => {
+            e.preventDefault();
+            localStorage.setItem('rgb_dismiss_guide', '1');
+            el.style.display = 'none';
+        };
+
+        el.style.display = '';
+    }
+
+    async function upgradeRailwayToken(token, btn) {
+        const result = document.getElementById('token-upgrade-result');
+        if (!token.trim()) {
+            result.style.color = 'var(--danger)';
+            result.textContent = 'Paste a workspace or account token first.';
+            return;
+        }
+        btn.disabled = true;
+        btn.textContent = 'Upgrading...';
+        result.textContent = '';
+        try {
+            const resp = await api('POST', '/api/railway-token', { token: token.trim() });
+            const text = await resp.text();
+            let data;
+            try { data = JSON.parse(text); } catch { data = null; }
+            if (resp.ok) {
+                result.style.color = 'var(--success)';
+                btn.style.display = 'none';
+                btn.previousElementSibling.style.display = 'none';
+                awaitRedeploy(result);
+                return;
+            } else {
+                result.style.color = 'var(--danger)';
+                result.textContent = data?.message || text || resp.statusText;
+            }
+        } catch (e) {
+            result.style.color = 'var(--danger)';
+            result.textContent = 'Request failed: ' + e.message;
+        }
+        btn.disabled = false;
+        btn.textContent = 'Upgrade';
+    }
+
+    function awaitRedeploy(el) {
+        const started = Date.now();
+        const MAX_WAIT_MS = 5 * 60 * 1000; // 5 minutes
+        const POLL_INTERVAL = 3000;
+
+        el.textContent = 'Waiting for Railway to redeploy... (0s)';
+
+        // Update the elapsed time display every second
+        const timer = setInterval(() => {
+            const elapsed = Math.round((Date.now() - started) / 1000);
+            el.textContent = `Waiting for Railway to redeploy... (${elapsed}s)`;
+        }, 1000);
+
+        // Poll for the token type to flip from "project" to "account".
+        // Railway uses blue-green deploys so the server never goes away -
+        // the new container takes over once its health checks pass.
+        const poll = setInterval(async () => {
+            if (Date.now() - started > MAX_WAIT_MS) {
+                clearInterval(timer);
+                clearInterval(poll);
+                el.innerHTML = 'Redeploy timed out after 5 minutes. Check your <a href="https://railway.app/dashboard" target="_blank">Railway dashboard</a> for build errors, then reload this page.';
+                return;
+            }
+            try {
+                const resp = await fetch('/api/status');
+                if (!resp.ok) return;
+                const data = await resp.json();
+                if (data.railway_token_type === 'account') {
+                    clearInterval(timer);
+                    clearInterval(poll);
+                    el.textContent = 'Account token active. Reloading...';
+                    setTimeout(() => location.reload(), 800);
+                }
+            } catch {
+                // Network blip during redeploy, keep polling
+            }
+        }, POLL_INTERVAL);
+    }
+
+    function makeStep(done, title, detailHtml) {
+        const step = document.createElement('div');
+        step.className = `getting-started-step${done ? ' done' : ''}`;
+
+        const indicator = document.createElement('div');
+        indicator.className = `step-indicator ${done ? 'done' : 'pending'}`;
+        if (done) indicator.innerHTML = '&#10003;';
+
+        const body = document.createElement('div');
+        body.className = 'step-body';
+        const t = document.createElement('div');
+        t.className = 'step-title';
+        t.textContent = title;
+        const d = document.createElement('div');
+        d.className = 'step-detail';
+        d.innerHTML = detailHtml;
+        body.append(t, d);
+
+        step.append(indicator, body);
+        return step;
+    }
+
+    async function loadMappings() {
+        const resp = await api('GET', '/api/mappings');
+        if (resp.status === 401) { logout(); return; }
+        const data = await resp.json();
+        const list = document.getElementById('mapping-list');
+
+        // Track which environments are already mapped per repo
+        mappedEnvsByRepo = new Map();
+        for (const m of data.mappings) {
+            if (!mappedEnvsByRepo.has(m.repo_full_name)) mappedEnvsByRepo.set(m.repo_full_name, new Set());
+            mappedEnvsByRepo.get(m.repo_full_name).add(m.railway_environment_id);
+        }
+
+        if (!data.mappings.length) {
+            list.innerHTML = '<div class="empty-state">No repos configured yet</div>';
+            return;
+        }
+
+        // Group mappings by repo name for readability
+        const grouped = new Map();
+        for (const m of data.mappings) {
+            if (!grouped.has(m.repo_full_name)) grouped.set(m.repo_full_name, []);
+            grouped.get(m.repo_full_name).push(m);
+        }
+
+        list.innerHTML = '';
+        for (const [repoName, mappings] of grouped) {
+            for (let i = 0; i < mappings.length; i++) {
+                const m = mappings[i];
+                const card = document.createElement('div');
+                card.className = 'repo-card';
+                const info = document.createElement('div');
+                const name = document.createElement('div');
+                name.className = 'repo-name';
+                name.textContent = i === 0 ? m.repo_full_name : '';
+                if (i === 0 && mappings.length > 1) {
+                    name.textContent += ` (${mappings.length} mappings)`;
+                }
+                const branch = document.createElement('div');
+                branch.className = 'repo-branch';
+                const rootDir = m.root_directory ? `[${m.root_directory}] ` : '';
+                const envName = lookupEnvName(m.railway_environment_id);
+                const svcName = lookupServiceName(m.railway_service_id);
+                let branchLabel = m.deploy_branch || 'all branches';
+                if (!m.deploy_branch) {
+                    const repo = availableRepos.find(r => r.full_name === m.repo_full_name);
+                    if (repo) branchLabel = repo.default_branch;
+                }
+                branch.textContent = `${rootDir}${branchLabel} -> ${svcName} / ${envName}`;
+                info.append(name, branch);
+                const actions = document.createElement('div');
+                actions.className = 'repo-actions';
+                const btn = document.createElement('button');
+                btn.className = 'danger';
+                btn.textContent = 'Remove';
+                btn.addEventListener('click', () => {
+                    if (confirm(`Remove mapping for ${m.repo_full_name} -> ${svcName} / ${envName}?`)) {
+                        deleteMapping(m.id);
+                    }
+                });
+                actions.appendChild(btn);
+                card.append(info, actions);
+                list.appendChild(card);
+            }
+        }
+    }
+
+    let availableRepos = [];
+    let mappedEnvsByRepo = new Map();
+
+    let railwayServices = [];
+    let railwayEnvironments = [];
+
+    async function loadRepos() {
+        const resp = await api('GET', '/api/repos');
+        const list = document.getElementById('available-repos');
+
+        if (resp.status === 503) {
+            list.innerHTML = '<div class="empty-state">Forge token not configured</div>';
+            return;
+        }
+        if (resp.status === 401) { logout(); return; }
+
+        const data = await resp.json();
+        availableRepos = data.repos;
+        railwayServices = data.railway_services || [];
+        railwayEnvironments = data.railway_environments || [];
+        renderAvailableRepos();
+    }
+
+    function renderAvailableRepos() {
+        const list = document.getElementById('available-repos');
+        if (!availableRepos.length) {
+            list.innerHTML = '<div class="empty-state">No repos found</div>';
+            return;
+        }
+
+        // Match repos to Railway services by name.
+        // Service names can be plain ("myapp") for project tokens
+        // or "project/service" for account tokens. We match the last
+        // segment of the service name against the repo name (after owner/).
+        const serviceMap = {};
+        for (const svc of railwayServices) {
+            const svcName = svc.name.split('/').pop().toLowerCase();
+            serviceMap[svcName] = svc;
+        }
+
+        const matched = [];
+        const other = [];
+        for (const r of availableRepos) {
+            const repoName = r.full_name.split('/').pop().toLowerCase();
+            const svc = serviceMap[repoName];
+
+            // Hide repo only if all environments for its matched service are already mapped
+            const mappedEnvs = mappedEnvsByRepo.get(r.full_name);
+            if (mappedEnvs && svc) {
+                const projectEnvs = railwayEnvironments.filter(e => e.project_id === svc.project_id);
+                if (projectEnvs.length > 0 && projectEnvs.every(e => mappedEnvs.has(e.id))) continue;
+            }
+
+            if (svc) {
+                matched.push({ repo: r, service: svc });
+            } else {
+                other.push(r);
+            }
+        }
+
+        list.innerHTML = '';
+
+        if (matched.length) {
+            const header = document.createElement('div');
+            header.className = 'repos-section-header';
+            header.textContent = 'Matches Railway services';
+            list.appendChild(header);
+            for (const { repo, service } of matched) {
+                list.appendChild(makeRepoCard(repo, service));
+            }
+        }
+
+        if (other.length) {
+            if (matched.length) {
+                const header = document.createElement('div');
+                header.className = 'repos-section-header';
+                header.textContent = 'Other repos';
+                list.appendChild(header);
+            }
+            for (const r of other) {
+                list.appendChild(makeRepoCard(r, null));
+            }
+        }
+    }
+
+    function makeRepoCard(r, matchedService) {
+        const card = document.createElement('div');
+        card.className = 'repo-card';
+        const info = document.createElement('div');
+        const name = document.createElement('div');
+        name.className = 'repo-name';
+        name.textContent = r.full_name;
+        const desc = document.createElement('div');
+        desc.className = 'repo-branch';
+        desc.textContent = r.description || r.default_branch;
+        info.append(name, desc);
+
+        if (r.topics && r.topics.length) {
+            const topics = document.createElement('div');
+            topics.className = 'repo-topics';
+            for (const t of r.topics) {
+                const pill = document.createElement('span');
+                pill.className = 'topic-pill';
+                if (t === 'railway' || t === 'railway-deploy') {
+                    pill.classList.add('railway');
+                }
+                pill.textContent = t;
+                topics.appendChild(pill);
+            }
+            info.appendChild(topics);
+        }
+
+        const actions = document.createElement('div');
+        actions.className = 'repo-actions';
+        const btn = document.createElement('button');
+        btn.className = 'secondary';
+        btn.textContent = 'Enable';
+        btn.addEventListener('click', () => showAddModal(r.full_name, matchedService, r.id, r.default_branch));
+        actions.appendChild(btn);
+        card.append(info, actions);
+        return card;
+    }
+
+    function refreshRepos() { loadRepos(); }
+
+    let modalForgeRepoId = null;
+
+    function showAddModal(repoName, matchedService, forgeRepoId, defaultBranch) {
+        modalForgeRepoId = forgeRepoId || null;
+        document.getElementById('modal-repo').value = repoName || '';
+
+        // Populate service dropdown
+        const svcSelect = document.getElementById('modal-service-id');
+        svcSelect.innerHTML = '<option value="">Select service...</option>';
+        for (const svc of railwayServices) {
+            const opt = document.createElement('option');
+            opt.value = svc.id;
+            opt.dataset.projectId = svc.project_id || '';
+            const parts = svc.name.split('/');
+            opt.textContent = parts.length > 1 ? `${parts.slice(1).join('/')} (${parts[0]})` : svc.name;
+            svcSelect.appendChild(opt);
+        }
+
+        // Pre-select matched service
+        if (matchedService) {
+            svcSelect.value = matchedService.id;
+        }
+
+        // Wire service change to filter environments
+        svcSelect.onchange = () => filterEnvironments();
+        filterEnvironments();
+
+        document.getElementById('modal-root-dir').value = '';
+        document.getElementById('modal-branch').value = '';
+        document.getElementById('modal-branch').placeholder = defaultBranch ? `${defaultBranch} (default)` : 'Leave empty for default';
+        document.getElementById('modal-error').style.display = 'none';
+        document.getElementById('add-modal').classList.add('active');
+    }
+
+    function filterEnvironments() {
+        const svcSelect = document.getElementById('modal-service-id');
+        const envSelect = document.getElementById('modal-env-id');
+        const selectedOption = svcSelect.selectedOptions[0];
+        const projectId = selectedOption ? selectedOption.dataset.projectId : '';
+
+        let filteredEnvs = railwayEnvironments;
+        if (projectId) {
+            const projectEnvs = railwayEnvironments.filter(e => e.project_id === projectId);
+            if (projectEnvs.length) filteredEnvs = projectEnvs;
+        }
+
+        envSelect.innerHTML = '';
+        if (filteredEnvs.length) {
+            for (const env of filteredEnvs) {
+                const opt = document.createElement('option');
+                opt.value = env.id;
+                const parts = env.name.split('/');
+                opt.textContent = parts.length > 1 ? `${parts.slice(1).join('/')} (${parts[0]})` : env.name;
+                envSelect.appendChild(opt);
+            }
+            const prod = filteredEnvs.find(e => e.name.toLowerCase().endsWith('/production') || e.name.toLowerCase() === 'production');
+            if (prod) envSelect.value = prod.id;
+        } else {
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.textContent = 'No environments found';
+            envSelect.appendChild(opt);
+        }
+    }
+
+    function closeModal() {
+        document.getElementById('add-modal').classList.remove('active');
+    }
+
+    async function enableRepo() {
+        const repo = document.getElementById('modal-repo').value;
+        const [owner, name] = repo.split('/');
+        const serviceId = document.getElementById('modal-service-id').value.trim();
+        const envId = document.getElementById('modal-env-id').value.trim();
+        const rootDir = document.getElementById('modal-root-dir').value.trim();
+        const branch = document.getElementById('modal-branch').value.trim();
+
+        if (!serviceId || !envId) {
+            document.getElementById('modal-error').textContent = 'Service and Environment are required';
+            document.getElementById('modal-error').style.display = 'block';
+            return;
+        }
+
+        const body = {
+            railway_service_id: serviceId,
+            railway_environment_id: envId,
+        };
+        if (modalForgeRepoId) body.forge_repo_id = modalForgeRepoId;
+        if (rootDir) body.root_directory = rootDir;
+        if (branch) body.deploy_branch = branch;
+
+        const resp = await api('POST', `/api/repos/${owner}/${name}/enable`, body);
+        if (!resp.ok) {
+            const text = await resp.text();
+            document.getElementById('modal-error').textContent = text;
+            document.getElementById('modal-error').style.display = 'block';
+            return;
+        }
+
+        const data = await resp.json();
+        closeModal();
+        toast(data.webhook_auto_created
+            ? `Enabled ${repo} (webhook auto-created)`
+            : `Enabled ${repo} (configure webhook manually)`, 'success');
+        await Promise.all([loadMappings(), loadStatus()]);
+        renderAvailableRepos();
+    }
+
+    function lookupEnvName(envId) {
+        const env = railwayEnvironments.find(e => e.id === envId);
+        if (!env) return envId.slice(0, 8) + '...';
+        const parts = env.name.split('/');
+        return parts.length > 1 ? parts.slice(1).join('/') : env.name;
+    }
+
+    function lookupServiceName(svcId) {
+        const svc = railwayServices.find(s => s.id === svcId);
+        if (!svc) return svcId.slice(0, 8) + '...';
+        const parts = svc.name.split('/');
+        return parts.length > 1 ? parts.slice(1).join('/') : svc.name;
+    }
+
+    async function deleteMapping(id) {
+        const resp = await api('DELETE', `/api/mappings/${id}`);
+        if (resp.ok) {
+            toast('Mapping removed', 'success');
+            await Promise.all([loadMappings(), loadStatus()]);
+            renderAvailableRepos();
+        } else {
+            toast('Failed to remove mapping', 'error');
+        }
+    }
+
+    function toast(msg, type) {
+        const el = document.getElementById('toast');
+        el.textContent = msg;
+        el.className = `toast ${type} visible`;
+        setTimeout(() => el.classList.remove('visible'), 3000);
+    }
+
+    function esc(s) {
+        const d = document.createElement('div');
+        d.textContent = s;
+        return d.innerHTML;
+    }
+
+    // --- WebAuthn ---
+
+    async function checkPasskeyAvailable() {
+        try {
+            const resp = await fetch('/webauthn/available');
+            const data = await resp.json();
+            if (data.setup_mode) {
+                // No credentials at all - show setup flow
+                document.getElementById('setup-view').style.display = '';
+                document.getElementById('passkey-login-btn').style.display = 'none';
+            } else if (data.available) {
+                // Passkeys exist - show login button and lockout hint
+                document.getElementById('setup-view').style.display = 'none';
+                document.getElementById('passkey-login-btn').style.display = '';
+                document.getElementById('lockout-hint').style.display = '';
+            }
+        } catch (e) { /* ignore */ }
+    }
+
+    async function registerPasskeySetup() {
+        try {
+            // In setup mode, no auth token needed
+            const startResp = await fetch('/webauthn/register/start', { method: 'POST' });
+            if (!startResp.ok) throw new Error('Failed to start registration');
+            const startData = await startResp.json();
+
+            const publicKey = preparePublicKeyOptions(startData.challenge.publicKey);
+            const credential = await navigator.credentials.create({ publicKey });
+
+            const finishResp = await fetch('/webauthn/register/finish', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    credential: serializeCredential(credential),
+                    challenge_id: startData.challenge_id,
+                    user_agent: navigator.userAgent,
+                }),
+            });
+
+            if (!finishResp.ok) throw new Error('Registration failed');
+
+            toast('Passkey registered - sign in to continue', 'success');
+            // Refresh the login view to show the sign-in button
+            checkPasskeyAvailable();
+        } catch (e) {
+            document.getElementById('login-error').textContent = e.message || 'Passkey setup failed';
+            document.getElementById('login-error').style.display = 'block';
+        }
+    }
+
+    // Convert ArrayBuffer to base64url string (needed for WebAuthn JSON serialization)
+    function bufToBase64url(buf) {
+        const bytes = new Uint8Array(buf);
+        let str = '';
+        for (const b of bytes) str += String.fromCharCode(b);
+        return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+    }
+
+    function base64urlToBuf(b64) {
+        const padded = b64.replace(/-/g, '+').replace(/_/g, '/');
+        const decoded = atob(padded);
+        const buf = new Uint8Array(decoded.length);
+        for (let i = 0; i < decoded.length; i++) buf[i] = decoded.charCodeAt(i);
+        return buf.buffer;
+    }
+
+    // Prepare the publicKey options from server response (decode base64url to ArrayBuffer)
+    function preparePublicKeyOptions(opts) {
+        if (opts.challenge && typeof opts.challenge === 'string') {
+            opts.challenge = base64urlToBuf(opts.challenge);
+        }
+        if (opts.user && opts.user.id && typeof opts.user.id === 'string') {
+            opts.user.id = base64urlToBuf(opts.user.id);
+        }
+        if (opts.excludeCredentials) {
+            opts.excludeCredentials = opts.excludeCredentials.map(c => ({
+                ...c,
+                id: typeof c.id === 'string' ? base64urlToBuf(c.id) : c.id,
+            }));
+        }
+        if (opts.allowCredentials) {
+            opts.allowCredentials = opts.allowCredentials.map(c => ({
+                ...c,
+                id: typeof c.id === 'string' ? base64urlToBuf(c.id) : c.id,
+            }));
+        }
+        return opts;
+    }
+
+    // Serialize a WebAuthn credential response for sending to the server
+    function serializeCredential(cred) {
+        const result = {
+            id: cred.id,
+            rawId: bufToBase64url(cred.rawId),
+            type: cred.type,
+            response: {},
+        };
+        if (cred.response.attestationObject) {
+            result.response.attestationObject = bufToBase64url(cred.response.attestationObject);
+        }
+        if (cred.response.clientDataJSON) {
+            result.response.clientDataJSON = bufToBase64url(cred.response.clientDataJSON);
+        }
+        if (cred.response.authenticatorData) {
+            result.response.authenticatorData = bufToBase64url(cred.response.authenticatorData);
+        }
+        if (cred.response.signature) {
+            result.response.signature = bufToBase64url(cred.response.signature);
+        }
+        if (cred.response.userHandle !== undefined && cred.response.userHandle !== null) {
+            result.response.userHandle = bufToBase64url(cred.response.userHandle);
+        }
+        // getTransports() returns the authenticator's advertised transports
+        // (usb/nfc/ble/internal/hybrid). Only present on registration
+        // responses; used server-side to suffix the auto-generated name.
+        if (typeof cred.response.getTransports === 'function') {
+            const t = cred.response.getTransports();
+            if (Array.isArray(t) && t.length) {
+                result.response.transports = t;
+            }
+        }
+        if (cred.authenticatorAttachment) {
+            result.authenticatorAttachment = cred.authenticatorAttachment;
+        }
+        if (cred.getClientExtensionResults) {
+            result.extensions = cred.getClientExtensionResults();
+        }
+        return result;
+    }
+
+    async function passkeyLogin(isRetry) {
+        const btn = document.getElementById('passkey-login-btn');
+        const errorEl = document.getElementById('login-error');
+        btn.disabled = true;
+        btn.textContent = isRetry ? 'Retrying...' : 'Waiting for passkey...';
+        errorEl.style.display = 'none';
+
+        try {
+            const startResp = await fetch('/webauthn/authenticate/start', { method: 'POST' });
+            if (!startResp.ok) throw new Error('Failed to start authentication');
+            const startData = await startResp.json();
+
+            const publicKey = preparePublicKeyOptions(startData.challenge.publicKey);
+            const credential = await navigator.credentials.get({ publicKey });
+
+            const finishResp = await fetch('/webauthn/authenticate/finish', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    credential: serializeCredential(credential),
+                    challenge_id: startData.challenge_id,
+                }),
+            });
+
+            if (!finishResp.ok) throw new Error('Authentication failed');
+
+            const data = await finishResp.json();
+            sessionToken = data.session_token;
+            localStorage.setItem('rgb_session', sessionToken);
+            showDashboard();
+        } catch (e) {
+            if (e.name === 'NotAllowedError' && !isRetry) {
+                // Browser extensions (Bitwarden, 1Password) can intercept WebAuthn
+                // and cancel the ceremony. Retry automatically once.
+                return passkeyLogin(true);
+            }
+            let msg = e.message || 'Passkey authentication failed';
+            if (e.name === 'NotAllowedError') {
+                msg = 'Authentication cancelled. If a password manager intercepted, disable its passkey feature and try again.';
+            }
+            errorEl.textContent = msg;
+            errorEl.style.display = 'block';
+        } finally {
+            btn.disabled = false;
+            btn.textContent = 'Sign in with Passkey';
+        }
+    }
+
+    async function registerPasskey() {
+        try {
+            const startResp = await api('POST', '/webauthn/register/start');
+            if (!startResp.ok) throw new Error('Failed to start registration');
+            const startData = await startResp.json();
+
+            const publicKey = preparePublicKeyOptions(startData.challenge.publicKey);
+            const credential = await navigator.credentials.create({ publicKey });
+
+            const finishResp = await api('POST', '/webauthn/register/finish', {
+                credential: serializeCredential(credential),
+                challenge_id: startData.challenge_id,
+                user_agent: navigator.userAgent,
+            });
+
+            if (!finishResp.ok) throw new Error('Registration failed');
+
+            const finishData = await finishResp.json();
+            toast(`Passkey registered: ${finishData.label}`, 'success');
+            loadCredentials();
+        } catch (e) {
+            toast(e.message || 'Passkey registration failed', 'error');
+        }
+    }
+
+    // --- SSH Key Management ---
+
+    function showSshKeyModal() {
+        document.getElementById('ssh-key-input').value = '';
+        document.getElementById('ssh-key-label').value = '';
+        document.getElementById('ssh-modal-error').style.display = 'none';
+        document.getElementById('ssh-modal').classList.add('active');
+    }
+
+    function closeSshModal() {
+        document.getElementById('ssh-modal').classList.remove('active');
+    }
+
+    async function addSshKey() {
+        const key = document.getElementById('ssh-key-input').value.trim();
+        const label = document.getElementById('ssh-key-label').value.trim();
+
+        if (!key) {
+            document.getElementById('ssh-modal-error').textContent = 'Public key is required';
+            document.getElementById('ssh-modal-error').style.display = 'block';
+            return;
+        }
+
+        const body = { public_key: key };
+        if (label) body.label = label;
+
+        const resp = await api('POST', '/api/keys', body);
+        if (!resp.ok) {
+            const text = await resp.text();
+            document.getElementById('ssh-modal-error').textContent = text;
+            document.getElementById('ssh-modal-error').style.display = 'block';
+            return;
+        }
+
+        closeSshModal();
+        toast('SSH key added', 'success');
+        loadCredentials();
+    }
+
+    // --- Credentials ---
+
+    // Anything registered after this moment is marked "new" in the UI so
+    // the user can spot what they added during this visit at a glance.
+    const PAGE_LOAD_UNIX = Math.floor(Date.now() / 1000);
+
+    async function loadCredentials() {
+        const resp = await api('GET', '/api/credentials');
+        if (resp.status === 401) { logout(); return; }
+        const data = await resp.json();
+        const list = document.getElementById('credential-list');
+
+        if (!data.credentials.length) {
+            list.innerHTML = '<div class="empty-state">No credentials registered</div>';
+            return;
+        }
+
+        list.innerHTML = '';
+        for (const c of data.credentials) {
+            const card = document.createElement('div');
+            card.className = 'repo-card';
+            if (c.created_at >= PAGE_LOAD_UNIX) card.classList.add('is-new');
+
+            const info = document.createElement('div');
+            const name = document.createElement('div');
+            name.className = 'repo-name';
+
+            const labelSpan = document.createElement('span');
+            labelSpan.className = 'credential-name';
+            labelSpan.textContent = c.label;
+            labelSpan.title = 'Click to rename';
+            labelSpan.tabIndex = 0;
+            labelSpan.setAttribute('role', 'button');
+            labelSpan.setAttribute('aria-label', `Rename credential ${c.label}`);
+            labelSpan.addEventListener('click', () => startRename(labelSpan, c));
+            labelSpan.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    startRename(labelSpan, c);
+                }
+            });
+            name.appendChild(labelSpan);
+
+            const detail = document.createElement('div');
+            detail.className = 'repo-branch';
+            const date = new Date(c.created_at * 1000).toLocaleDateString();
+            detail.textContent = `${c.type} - added ${date}`;
+            info.append(name, detail);
+
+            const actions = document.createElement('div');
+            actions.className = 'repo-actions';
+            if (c.created_at >= PAGE_LOAD_UNIX) {
+                const pill = document.createElement('span');
+                pill.className = 'new-pill';
+                pill.textContent = 'new';
+                actions.appendChild(pill);
+            }
+            const btn = document.createElement('button');
+            btn.className = 'danger';
+            btn.textContent = 'Remove';
+            btn.addEventListener('click', () => {
+                if (confirm(`Remove credential "${c.label}"?`)) {
+                    deleteCredential(c.id, c.type);
+                }
+            });
+            actions.appendChild(btn);
+            card.append(info, actions);
+            list.appendChild(card);
+        }
+    }
+
+    function startRename(labelSpan, cred) {
+        const original = cred.label;
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.value = original;
+        input.maxLength = 80;
+        input.className = 'credential-name-input';
+        labelSpan.replaceWith(input);
+        input.focus();
+        input.select();
+
+        let committed = false;
+        const commit = async () => {
+            if (committed) return;
+            committed = true;
+            const next = input.value.trim();
+            if (!next || next === original) {
+                input.replaceWith(labelSpan);
+                return;
+            }
+            const resp = await api('PATCH', `/api/credentials/${cred.id}`, { label: next });
+            if (resp.ok) {
+                const data = await resp.json();
+                cred.label = data.label;
+                labelSpan.textContent = data.label;
+                toast('Credential renamed', 'success');
+            } else {
+                toast('Rename failed', 'error');
+            }
+            input.replaceWith(labelSpan);
+        };
+        const cancel = () => {
+            if (committed) return;
+            committed = true;
+            input.replaceWith(labelSpan);
+        };
+
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); commit(); }
+            else if (e.key === 'Escape') { e.preventDefault(); cancel(); }
+        });
+        input.addEventListener('blur', commit);
+    }
+
+    async function deleteCredential(id, type) {
+        const path = type === 'ssh' ? `/api/keys/${id}` : `/api/credentials/${id}`;
+        const resp = await api('DELETE', path);
+        if (resp.ok) {
+            toast('Credential removed', 'success');
+            loadCredentials();
+        } else {
+            const text = await resp.text();
+            toast(text || 'Failed to remove credential', 'error');
+        }
+    }
+
+    // --- Init ---
+
+    checkPasskeyAvailable();
+
+    if (sessionToken) {
+        api('GET', '/api/status').then(resp => {
+            if (resp.ok) showDashboard();
+            else logout();
+        });
+    }
+
+    // Detect stale data when the tab regains focus (handles cross-tab
+    // and cross-user changes, including background orphan cleanup).
+    document.addEventListener('visibilitychange', async () => {
+        if (document.hidden || !sessionToken || knownDataVersion === null) return;
+        try {
+            const resp = await api('GET', '/api/status');
+            if (resp.status === 401) { logout(); return; }
+            const data = await resp.json();
+            if (data.data_version !== knownDataVersion) {
+                toast('Mappings updated, refreshing...', 'success');
+                showDashboard();
+            }
+        } catch (_) {}
+    });
+    </script>
+</body>
+</html>

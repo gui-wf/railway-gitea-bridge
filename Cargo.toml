@@ -1,0 +1,63 @@
+[package]
+name = "railway-gitea-bridge"
+version = "0.1.0"
+license = "MIT"
+edition = "2024"
+description = "Auto-deploy from Gitea/Forgejo to Railway"
+
+[dependencies]
+# Web framework
+axum = { version = "0.8", features = ["macros"] }
+axum-extra = { version = "0.10", features = ["typed-header"] }
+tokio = { version = "1", features = ["full"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+
+# HTTP client
+reqwest = { version = "0.12", features = ["json", "stream", "multipart"] }
+
+# Database
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+# Auth
+# danger-allow-state-serialisation: needed to store challenge state in DB between start/finish
+# danger-user-presence-only-security-keys: disables credProtect=UV-required on registration
+#   (without this, FIDO2 keys reject auth when only touch is provided - see auth.rs comment)
+webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation", "danger-user-presence-only-security-keys"] }
+webauthn-rs-proto = "0.5"
+# CBOR is only used to crack open the attestation object and pull AAGUID
+# out of authData when webauthn-rs reports AttestationMetadata::None.
+ciborium = "0.2"
+ssh-key = { version = "0.6", features = ["ed25519", "rsa", "p256"] }
+url = "2"
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Crypto
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"
+rand = "0.9"
+
+# Embedded assets
+rust-embed = { version = "8", features = ["interpolate-folder-path"] }
+mime_guess = "2"
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Time
+chrono = { version = "0.4", features = ["serde"] }
+
+# Archive processing
+flate2 = "1"
+tar = "0.4"
+
+# Utilities
+uuid = { version = "1", features = ["v4"] }
+base64 = "0.22"
+bytes = "1"
+tempfile = "3"

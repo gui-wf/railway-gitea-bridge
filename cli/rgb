@@ -1,0 +1,579 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# railway-gitea-bridge CLI client
+# Signs API requests with SSH keys via ssh-agent, or uses session tokens from `rgb login`.
+
+# Optional Railway resource IDs of your bridge deployment, used only to look up its
+# public domain through the Railway API when RGB_BRIDGE_URL is not set.
+RGB_PROJECT_ID="${RGB_PROJECT_ID:-}"
+RGB_SERVICE_ID="${RGB_SERVICE_ID:-}"
+RGB_ENV_ID="${RGB_ENV_ID:-}"
+
+CACHE_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/rgb-bridge-domain"
+CACHE_TTL=3600
+SSH_NAMESPACE="railway-gitea-bridge"
+SESSION_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/rgb/session"
+
+# Temp dir for signing key, cleaned on exit
+_RGB_TMPDIR=""
+cleanup() { if [ -n "$_RGB_TMPDIR" ]; then rm -rf "$_RGB_TMPDIR"; fi; }
+trap cleanup EXIT
+
+# --- Session management ---
+
+load_session() {
+  if [ -f "$SESSION_FILE" ]; then
+    cat "$SESSION_FILE"
+  fi
+}
+
+save_session() {
+  mkdir -p "$(dirname "$SESSION_FILE")"
+  (umask 077 && printf '%s' "$1" > "$SESSION_FILE")
+}
+
+# --- SSH key discovery ---
+
+# Discover an SSH key for signing.
+# Priority: RGB_SSH_KEY env var, then ssh-agent (prefer FIDO2/sk keys).
+discover_signing_key() {
+  # 1. Explicit override
+  if [ -n "${RGB_SSH_KEY:-}" ]; then
+    if [ ! -f "$RGB_SSH_KEY" ]; then
+      echo "ERROR: RGB_SSH_KEY points to nonexistent file: $RGB_SSH_KEY" >&2
+      return 1
+    fi
+    # If it's already a .pub, use as-is; otherwise derive .pub path
+    if [[ "$RGB_SSH_KEY" == *.pub ]]; then
+      echo "$RGB_SSH_KEY"
+    elif [ -f "${RGB_SSH_KEY}.pub" ]; then
+      echo "${RGB_SSH_KEY}.pub"
+    else
+      echo "$RGB_SSH_KEY"
+    fi
+    return 0
+  fi
+
+  # 2. SSH agent discovery
+  if [ -z "${SSH_AUTH_SOCK:-}" ]; then
+    echo "ERROR: No SSH agent running (SSH_AUTH_SOCK not set)" >&2
+    echo "Start your agent and add keys, or set RGB_SSH_KEY=/path/to/key" >&2
+    return 1
+  fi
+
+  local agent_keys
+  agent_keys=$(ssh-add -L 2>/dev/null) || {
+    echo "ERROR: ssh-add -L failed - is your agent running?" >&2
+    echo "Set RGB_SSH_KEY=/path/to/key to bypass agent discovery" >&2
+    return 1
+  }
+
+  if [ -z "$agent_keys" ]; then
+    echo "ERROR: No keys in SSH agent" >&2
+    echo "Run 'ssh-add /path/to/key' or set RGB_SSH_KEY" >&2
+    return 1
+  fi
+
+  # Prefer FIDO2 (sk) keys, fall back to any key
+  local chosen_key
+  chosen_key=$(echo "$agent_keys" | grep -m1 '^sk-' || true)
+  if [ -z "$chosen_key" ]; then
+    chosen_key=$(echo "$agent_keys" | head -n1)
+  fi
+
+  # Write public key to temp file for ssh-keygen -Y sign -f
+  _RGB_TMPDIR=$(mktemp -d)
+  local keyfile="$_RGB_TMPDIR/signing_key.pub"
+  printf '%s\n' "$chosen_key" > "$keyfile"
+  echo "$keyfile"
+}
+
+# --- Bridge URL resolution ---
+
+resolve_bridge_url() {
+  # 1. Explicit override
+  if [ -n "${RGB_BRIDGE_URL:-}" ]; then
+    echo "$RGB_BRIDGE_URL"
+    return
+  fi
+
+  # 2. Cached resolution
+  if [ -f "$CACHE_FILE" ]; then
+    local cache_age=$(( $(date +%s) - $(stat -c %Y "$CACHE_FILE") ))
+    if [ "$cache_age" -lt "$CACHE_TTL" ]; then
+      cat "$CACHE_FILE"
+      return
+    fi
+  fi
+
+  # 3. Railway GraphQL API resolution (needs your own project, service and environment IDs)
+  if [ -z "$RGB_PROJECT_ID" ] || [ -z "$RGB_SERVICE_ID" ] || [ -z "$RGB_ENV_ID" ]; then
+    echo "ERROR: set RGB_BRIDGE_URL (e.g. https://your-bridge.up.railway.app)," >&2
+    echo "or set RGB_PROJECT_ID, RGB_SERVICE_ID and RGB_ENV_ID so the URL can be looked up via Railway" >&2
+    return 1
+  fi
+
+  local config="$HOME/.railway/config.json"
+  if [ ! -f "$config" ]; then
+    echo "ERROR: Railway config not found at $config" >&2
+    echo "Run 'railway login' first, or set RGB_BRIDGE_URL" >&2
+    return 1
+  fi
+
+  local token
+  token=$(grep -oP '"token":\s*"\K[^"]+' "$config" | head -1)
+  if [ -z "$token" ]; then
+    echo "ERROR: Could not read Railway token from $config" >&2
+    return 1
+  fi
+
+  local response
+  response=$(curl -sf -X POST https://backboard.railway.app/graphql/v2 \
+    -H "Content-Type: application/json" \
+    -H "Authorization: Bearer $token" \
+    -d "{\"query\":\"query { domains(projectId: \\\"$RGB_PROJECT_ID\\\", environmentId: \\\"$RGB_ENV_ID\\\", serviceId: \\\"$RGB_SERVICE_ID\\\") { serviceDomains { domain } } }\"}")
+
+  if [ $? -ne 0 ] || [ -z "$response" ]; then
+    echo "ERROR: Failed to query Railway API" >&2
+    return 1
+  fi
+
+  local domain
+  domain=$(echo "$response" | grep -oP '"domain":"\K[^"]+' | head -1)
+  if [ -z "$domain" ]; then
+    echo "ERROR: No domain found in Railway response" >&2
+    return 1
+  fi
+
+  mkdir -p "$(dirname "$CACHE_FILE")"
+  echo "https://$domain" > "$CACHE_FILE"
+  echo "https://$domain"
+}
+
+# --- Authenticated request (session or SSH) ---
+
+# Make an authenticated API request using stored session or SSH signature.
+authed_request() {
+  local method="$1"
+  local rpath="$2"
+  local body="${3:-}"
+  local bridge_url="$4"
+
+  local session
+  session=$(load_session)
+
+  if [ -n "$session" ]; then
+    # Use session token
+    if [ -n "$body" ]; then
+      curl -s "$bridge_url$rpath" -X "$method" \
+        -H "Authorization: Bearer $session" \
+        -H "Content-Type: application/json" -d "$body"
+    else
+      curl -s "$bridge_url$rpath" -X "$method" \
+        -H "Authorization: Bearer $session"
+    fi
+    return
+  fi
+
+  # Fall back to SSH signature
+  local sign_key
+  sign_key=$(discover_signing_key) || exit 1
+
+  local ts
+  ts=$(date +%s)
+  # Pipe message directly to ssh-keygen to avoid $() stripping trailing
+  # newlines - which would mismatch the server's signed-data reconstruction
+  # for empty-body requests (METHOD\nPATH\nTS\n + body).
+  local sig
+  sig=$({ printf '%s\n%s\n%s\n' "$method" "$rpath" "$ts"; printf '%s' "$body"; } \
+    | ssh-keygen -Y sign -U -f "$sign_key" -n "$SSH_NAMESPACE" 2>/dev/null \
+    | sed ':a;N;$!ba;s/\n/\\n/g')
+
+  if [ -z "$sig" ]; then
+    echo "ERROR: SSH signing failed. Touch your security key when prompted." >&2
+    exit 1
+  fi
+
+  if [ -n "$body" ]; then
+    curl -s "$bridge_url$rpath" -X "$method" \
+      -H "X-SSH-Signature: $sig" -H "X-SSH-Timestamp: $ts" \
+      -H "Content-Type: application/json" -d "$body"
+  else
+    curl -s "$bridge_url$rpath" -X "$method" \
+      -H "X-SSH-Signature: $sig" -H "X-SSH-Timestamp: $ts"
+  fi
+}
+
+# --- Subcommands ---
+
+cmd_login() {
+  local bridge_url
+  bridge_url=$(resolve_bridge_url) || exit 1
+
+  echo "Starting CLI login..." >&2
+
+  local start_resp
+  start_resp=$(curl -sf -X POST "$bridge_url/cli/auth/start" \
+    -H "Content-Type: application/json") || {
+    echo "ERROR: Failed to start CLI auth. Is the bridge running?" >&2
+    exit 1
+  }
+
+  local auth_id browser_url
+  auth_id=$(echo "$start_resp" | jq -r '.auth_id')
+  browser_url=$(echo "$start_resp" | jq -r '.browser_url')
+
+  if [ -z "$auth_id" ] || [ "$auth_id" = "null" ]; then
+    echo "ERROR: Invalid response from bridge" >&2
+    exit 1
+  fi
+
+  echo "Opening browser for passkey authentication..." >&2
+  echo "If it doesn't open, visit: $browser_url" >&2
+
+  # Open browser (best effort)
+  xdg-open "$browser_url" 2>/dev/null || true
+
+  # Poll for approval
+  echo "Waiting for approval..." >&2
+  local poll_url="$bridge_url/cli/auth/$auth_id/poll"
+  local attempts=0
+  local max_attempts=150  # 5 minutes at 2s intervals
+
+  while [ $attempts -lt $max_attempts ]; do
+    local poll_resp
+    poll_resp=$(curl -sf "$poll_url" 2>/dev/null) || {
+      sleep 2
+      attempts=$((attempts + 1))
+      continue
+    }
+
+    local status
+    status=$(echo "$poll_resp" | jq -r '.status')
+
+    case "$status" in
+      approved)
+        local token
+        token=$(echo "$poll_resp" | jq -r '.session_token')
+        save_session "$token"
+        echo "Logged in successfully. Session stored at $SESSION_FILE" >&2
+        return 0
+        ;;
+      pending)
+        sleep 2
+        attempts=$((attempts + 1))
+        ;;
+      expired)
+        echo "ERROR: Auth request expired. Run 'rgb login' again." >&2
+        exit 1
+        ;;
+      *)
+        sleep 2
+        attempts=$((attempts + 1))
+        ;;
+    esac
+  done
+
+  echo "ERROR: Timed out waiting for approval." >&2
+  exit 1
+}
+
+cmd_logout() {
+  if [ -f "$SESSION_FILE" ]; then
+    rm "$SESSION_FILE"
+    echo "Logged out. Session removed." >&2
+  else
+    echo "No active session." >&2
+  fi
+}
+
+cmd_keys() {
+  local subcmd="${1:-list}"
+  shift 2>/dev/null || true
+
+  local bridge_url
+  bridge_url=$(resolve_bridge_url) || exit 1
+
+  case "$subcmd" in
+    list|ls)
+      local resp
+      resp=$(authed_request GET /api/keys "" "$bridge_url")
+      echo "$resp" | jq -r '
+        if (.keys | length) == 0 then "No SSH keys registered."
+        else .keys[] | "\(.id)\t\(.label)\t\(.created_at)"
+        end
+      '
+      ;;
+
+    add)
+      local key_content=""
+      local key_path="${1:-}"
+
+      if [ -n "$key_path" ]; then
+        # Read from specified file
+        if [ ! -f "$key_path" ]; then
+          echo "ERROR: File not found: $key_path" >&2
+          exit 1
+        fi
+        key_content=$(cat "$key_path")
+      else
+        # List keys from agent and let user choose
+        if [ -z "${SSH_AUTH_SOCK:-}" ]; then
+          echo "ERROR: No SSH agent running. Specify a key file: rgb keys add ~/.ssh/id_ed25519.pub" >&2
+          exit 1
+        fi
+
+        local agent_keys
+        agent_keys=$(ssh-add -L 2>/dev/null) || {
+          echo "ERROR: ssh-add -L failed. Specify a key file: rgb keys add ~/.ssh/id_ed25519.pub" >&2
+          exit 1
+        }
+
+        local key_count
+        key_count=$(echo "$agent_keys" | wc -l)
+
+        if [ "$key_count" -eq 0 ] || [ -z "$agent_keys" ]; then
+          echo "ERROR: No keys in SSH agent." >&2
+          exit 1
+        elif [ "$key_count" -eq 1 ]; then
+          key_content="$agent_keys"
+        else
+          echo "Keys in ssh-agent:" >&2
+          local i=1
+          while IFS= read -r line; do
+            local ktype kcomment
+            ktype=$(echo "$line" | awk '{print $1}')
+            kcomment=$(echo "$line" | awk '{print $NF}')
+            printf "  %d) %s  %s\n" "$i" "$ktype" "$kcomment" >&2
+            i=$((i + 1))
+          done <<< "$agent_keys"
+
+          printf "Choose a key [1-%d]: " "$key_count" >&2
+          read -r choice
+          if ! [[ "$choice" =~ ^[0-9]+$ ]] || [ "$choice" -lt 1 ] || [ "$choice" -gt "$key_count" ]; then
+            echo "ERROR: Invalid choice" >&2
+            exit 1
+          fi
+          key_content=$(echo "$agent_keys" | sed -n "${choice}p")
+        fi
+      fi
+
+      local body
+      body=$(jq -n --arg key "$key_content" '{"public_key": $key}')
+      local resp
+      resp=$(authed_request POST /api/keys "$body" "$bridge_url")
+
+      local id label
+      id=$(echo "$resp" | jq -r '.id // empty')
+      if [ -n "$id" ]; then
+        label=$(echo "$resp" | jq -r '.label')
+        echo "SSH key registered: $label ($id)" >&2
+      else
+        echo "ERROR: $resp" >&2
+        exit 1
+      fi
+      ;;
+
+    remove|rm|delete)
+      local key_id="${1:-}"
+      if [ -z "$key_id" ]; then
+        echo "Usage: rgb keys remove <id>" >&2
+        exit 1
+      fi
+      authed_request DELETE "/api/keys/$key_id" "" "$bridge_url" > /dev/null
+      echo "SSH key deleted: $key_id" >&2
+      ;;
+
+    *)
+      echo "Usage: rgb keys <list|add|remove>" >&2
+      echo "" >&2
+      echo "  list              List registered SSH keys" >&2
+      echo "  add [path]        Add SSH key (from file or agent)" >&2
+      echo "  remove <id>       Remove SSH key by ID" >&2
+      exit 1
+      ;;
+  esac
+}
+
+cmd_status() {
+  local bridge_url
+  bridge_url=$(resolve_bridge_url) || exit 1
+  authed_request GET /api/status "" "$bridge_url" | jq .
+}
+
+cmd_open() {
+  local bridge_url
+  bridge_url=$(resolve_bridge_url) || exit 1
+
+  local rpath="/api/grant-browser-session"
+  echo "Bridge: $bridge_url" >&2
+
+  # Build auth headers based on stored session or SSH signature
+  local -a auth_args
+  local session
+  session=$(load_session)
+
+  if [ -n "$session" ]; then
+    echo "Auth: stored session ($SESSION_FILE)" >&2
+    auth_args=(-H "Authorization: Bearer $session")
+  else
+    echo "Auth: SSH signature (no stored session)" >&2
+
+    local sign_key
+    sign_key=$(discover_signing_key) || exit 1
+    echo "  Signing key: $sign_key" >&2
+
+    local ts
+    ts=$(date +%s)
+
+    local sig_raw sig_status=0
+    echo "  Signing message (touch security key if FIDO2)..." >&2
+    # -U forces signing through ssh-agent. Without it, ssh-keygen looks for
+    # the private key next to the .pub file - which fails for the temp-file
+    # path we synthesize from `ssh-add -L`.
+    # Pipe directly (no $() capture) so the trailing \n in the signed data
+    # is preserved - the server reconstructs METHOD\nPATH\nTS\n+body.
+    if ! sig_raw=$({ printf '%s\n%s\n%s\n' "POST" "$rpath" "$ts"; } \
+        | ssh-keygen -Y sign -U -f "$sign_key" -n "$SSH_NAMESPACE" 2>&1); then
+      sig_status=$?
+    fi
+
+    if [ $sig_status -ne 0 ] || [ -z "$sig_raw" ]; then
+      echo "ERROR: SSH signing failed (exit $sig_status)" >&2
+      echo "ssh-keygen output:" >&2
+      echo "$sig_raw" >&2
+      echo "" >&2
+      echo "Diagnostic: run this manually to see the live error:" >&2
+      echo "  echo test | ssh-keygen -Y sign -f $sign_key -n $SSH_NAMESPACE" >&2
+      exit 1
+    fi
+
+    local sig
+    sig=$(printf '%s' "$sig_raw" | sed ':a;N;$!ba;s/\n/\\n/g')
+    auth_args=(-H "X-SSH-Signature: $sig" -H "X-SSH-Timestamp: $ts")
+  fi
+
+  echo "Request: POST $rpath" >&2
+
+  local response http_code body curl_status
+  # Run curl without set -e biting on failure (if ! ... makes failure "checked")
+  if ! response=$(curl -sS -w '\n%{http_code}' -X POST "$bridge_url$rpath" "${auth_args[@]}" 2>&1); then
+    curl_status=$?
+    echo "ERROR: curl failed (exit $curl_status)" >&2
+    case $curl_status in
+      6)  echo "Hint: DNS resolution failed - is RGB_BRIDGE_URL correct? ($bridge_url)" >&2 ;;
+      7)  echo "Hint: couldn't connect - bridge may be down or redeploying" >&2 ;;
+      35) echo "Hint: SSL handshake failed" >&2 ;;
+      60) echo "Hint: SSL certificate verification failed" >&2 ;;
+    esac
+    if [ -n "$response" ]; then
+      echo "curl output:" >&2
+      echo "$response" >&2
+    fi
+    exit 1
+  fi
+
+  http_code=$(printf '%s' "$response" | tail -n1)
+  body=$(printf '%s' "$response" | sed '$d')
+
+  echo "Response: HTTP $http_code" >&2
+
+  if [ "$http_code" != "200" ]; then
+    echo "ERROR: Bridge returned HTTP $http_code" >&2
+    if [ -n "$body" ]; then
+      echo "Body:" >&2
+      echo "$body" >&2
+    fi
+    case "$http_code" in
+      401) echo "Hint: SSH key not registered, or no session. Try 'rgb keys list' or 'rgb login'." >&2 ;;
+      404) echo "Hint: bridge doesn't know /api/grant-browser-session - is it on the latest version?" >&2 ;;
+    esac
+    exit 1
+  fi
+
+  local url
+  url=$(printf '%s' "$body" | jq -r '.url // empty' 2>/dev/null)
+
+  if [ -z "$url" ]; then
+    echo "ERROR: Bridge returned 200 but no url field. Body:" >&2
+    echo "$body" >&2
+    exit 1
+  fi
+
+  echo "Opening: $url" >&2
+  echo "Link is single-use and expires in 5 minutes." >&2
+
+  if ! xdg-open "$url" 2>&1; then
+    echo "(xdg-open failed; paste the URL into a browser manually)" >&2
+  fi
+}
+
+show_usage() {
+  echo "Usage: rgb <command> [args]" >&2
+  echo "" >&2
+  echo "Commands:" >&2
+  echo "  login             Authenticate via browser (passkey)" >&2
+  echo "  logout            Clear stored session" >&2
+  echo "  keys <sub>        Manage SSH keys (list, add, remove)" >&2
+  echo "  status            Show bridge status" >&2
+  echo "  open              Open the dashboard in your browser, signed in (uses SSH key or session)" >&2
+  echo "  METHOD PATH [BODY]  Raw API request (GET, POST, DELETE)" >&2
+  echo "" >&2
+  echo "Examples:" >&2
+  echo "  rgb login" >&2
+  echo "  rgb keys add ~/.ssh/id_ed25519.pub" >&2
+  echo "  rgb keys list" >&2
+  echo "  rgb status" >&2
+  echo "  rgb open" >&2
+  echo "  rgb GET /api/mappings" >&2
+  echo "  rgb POST /api/repos/owner/repo/enable '{\"railway_service_id\":\"...\",\"railway_env_id\":\"...\"}'" >&2
+  echo "" >&2
+  echo "Environment:" >&2
+  echo "  RGB_BRIDGE_URL   Bridge URL (required unless the three Railway IDs below are set)" >&2
+  echo "  RGB_PROJECT_ID, RGB_SERVICE_ID, RGB_ENV_ID   Your bridge deployment on Railway (used to look up its domain)" >&2
+  echo "  RGB_SSH_KEY      Path to SSH key file (skips agent discovery if set)" >&2
+}
+
+# --- Dispatch ---
+
+if [ $# -lt 1 ]; then
+  show_usage
+  exit 1
+fi
+
+case "$1" in
+  login)
+    cmd_login
+    ;;
+  logout)
+    cmd_logout
+    ;;
+  keys)
+    shift
+    cmd_keys "$@"
+    ;;
+  status)
+    cmd_status
+    ;;
+  open)
+    cmd_open
+    ;;
+  help|--help|-h)
+    show_usage
+    ;;
+  GET|POST|DELETE|PUT|PATCH)
+    # Raw API request (backwards compatible)
+    if [ $# -lt 2 ]; then
+      echo "Usage: rgb METHOD PATH [BODY]" >&2
+      exit 1
+    fi
+    BRIDGE_URL=$(resolve_bridge_url) || exit 1
+    authed_request "$1" "$2" "${3:-}" "$BRIDGE_URL"
+    ;;
+  *)
+    echo "ERROR: Unknown command: $1" >&2
+    show_usage
+    exit 1
+    ;;
+esac

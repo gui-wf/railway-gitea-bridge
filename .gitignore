@@ -1,0 +1,11 @@
+/target
+.direnv
+.env
+
+# Nix build symlink
+/result
+
+# Local dev data and secrets
+/testdata
+/.secrets/
+/.sops.yaml
